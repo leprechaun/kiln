@@ -1,7 +1,7 @@
 ---
 name: kcl-primer
 description: >
-  KCL syntax for Kiln compose functions: dicts, schemas, lambdas, optional chaining, tests, and
+  KCL syntax for Kiln compose functions: dicts, schemas, lambdas and helper functions, optional chaining, tests, and
   common compile errors. Use when writing KCL, or when kcl test / kiln render reports a syntax
   or type error.
 ---
@@ -95,6 +95,44 @@ import json
 _policy = json.encode({Version = "2012-10-17", Statement = []})   # a JSON string, as policy fields take
 _resourceName = "www.example.com".replace(".", "-")              # "www-example-com"
 ```
+
+## Helper functions
+
+Pull repeated or fiddly logic out of the compose function into private lambdas (`_name`) in the
+same file. Type the parameters and the return value (`lambda a: T -> R`); the last expression is
+the result.
+
+```kcl
+# Merge a base set of tags with the consumer's (`|` merges dicts; the right side wins).
+_tagsFor = lambda name: str, extra: {str:str} -> {str:str} {
+    {"managed-by" = "kiln", "name" = name} | extra
+}
+
+# One resource per alias: a list comprehension with a trailing filter.
+_aliasRecords = lambda aliases: [str], target: str -> [any] {
+    [{
+        apiVersion = "route53.aws.m.upbound.io/v1beta1"
+        kind = "Record"
+        metadata.annotations = {"krm.kcl.dev/composition-resource-name" = "alias-${a.replace('.', '-')}"}
+        spec.forProvider = {name = a, records = [target]}
+    } for a in aliases if a]
+}
+
+composeThing = lambda oxr, ocds -> [any] {
+    spec: ThingSpec = oxr.spec
+    _tags = _tagsFor(spec.name, spec.tags or {})
+    _bucket = {
+        apiVersion = "s3.aws.m.upbound.io/v1beta1"
+        kind = "Bucket"
+        metadata.annotations = {"krm.kcl.dev/composition-resource-name" = "bucket"}
+        spec.forProvider = {region = spec.region, tags = _tags}
+    }
+    [_bucket] + _aliasRecords(spec.aliases or [], "www.example.com")
+}
+```
+
+Each resource needs a distinct `composition-resource-name`; derive it from the loop variable, as
+`_aliasRecords` does, so a list of N items gives N stable names.
 
 ## Schemas
 
